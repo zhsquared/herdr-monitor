@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Installs btop's Monitor tab in the Herdr app.
+"""Installs btop's Monitor tab in the Herdr app, and Ctrl+B M for btop in the Herdr TUI.
 
-Links herdr-monitor into ~/.local/bin, writes btop's settings for the panel, adds the Monitor button
-to the app's copy of its tab strip (my-sheet-tabs, which the Tasks tab's install made) and the
-Monitor block to the layout my-main, then starts btop. Running it again changes nothing.
+Links herdr-monitor into ~/.local/bin and writes btop's settings for the panel. In the TUI's config,
+prefix+m opens btop in a popup. In the app, it adds the Monitor button to the app's copy of its tab
+strip (my-sheet-tabs, which the Tasks tab's install made) and the Monitor block to the layout
+my-main, then starts btop. Running it again changes nothing.
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +21,10 @@ BTOP_CONF = HOME / ".config" / "herdr-monitor" / "btop.conf"
 APP = HOME / ".config" / "herdr-app"
 TABS = APP / "mods" / "my-sheet-tabs"
 LAYOUT = APP / "layouts" / "my-main.json"
+
+# The popup has room for every box, so it uses btop's own settings.
+TUI_KEY = {"key": "prefix+m", "type": "popup", "command": "btop",
+           "description": "btop: CPU, memory, disks, network, processes", "width": "90%", "height": "90%"}
 
 # The panel fits CPU, memory with disks, and network; btop's p key cycles its presets.
 BTOP_SETTINGS = {"shown_boxes": '"cpu mem net"', "update_ms": "1000", "theme_background": "false"}
@@ -77,6 +84,48 @@ def btop_settings():
     return f"wrote {BTOP_CONF}"
 
 
+def tui_config():
+    # As the Herdr TUI finds it (its src/config/io.rs).
+    if os.environ.get("HERDR_CONFIG_PATH"):
+        return Path(os.environ["HERDR_CONFIG_PATH"])
+    return Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "herdr" / "config.toml"
+
+
+def bound_keys(keys):
+    """Every key the TUI's config binds, built-in actions and commands alike."""
+    bound = {}
+    for name, value in keys.items():
+        for key in value if isinstance(value, list) else [value]:
+            if isinstance(key, str):
+                bound[key] = name
+    for entry in keys.get("command", []):
+        key = entry.get("key")
+        for one in key if isinstance(key, list) else [key]:
+            bound[one] = entry.get("command")
+    return bound
+
+
+def tui_key():
+    if not shutil.which("herdr"):
+        return "no Herdr TUI: skipped Ctrl+B M"
+    path = tui_config()
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    bound = bound_keys(tomllib.loads(text).get("keys", {}))
+    key, command = TUI_KEY["key"], TUI_KEY["command"]
+    if bound.get(key) == command:
+        return "Ctrl+B M already opens btop"
+    if key in bound:
+        return f"kept {key}: it's bound to {bound[key]}"
+    block = "\n".join(["[[keys.command]]", *(f'{name} = "{value}"' for name, value in TUI_KEY.items())])
+    new = text.rstrip("\n") + ("\n\n" if text.strip() else "") + block + "\n"
+    tomllib.loads(new)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(new, encoding="utf-8")
+    # No running server is fine: the next one reads the file.
+    subprocess.run(["herdr", "server", "reload-config"], capture_output=True)
+    return "Ctrl+B M opens btop in a popup"
+
+
 def tab_strip():
     main = TABS / "main.js"
     if not main.exists():
@@ -124,7 +173,7 @@ def layout_block():
 
 
 def main():
-    for step in (link, btop_settings):
+    for step in (link, btop_settings, tui_key):
         print(step())
     if not APP.exists():
         print("no Herdr app: skipped the Monitor tab")
