@@ -3,8 +3,9 @@
 
 Links herdr-monitor into ~/.local/bin and writes btop's settings for the panel. In the TUI's config,
 prefix+m opens btop in a popup. In the app, it adds the Monitor button to the app's copy of its tab
-strip (my-sheet-tabs, which the Tasks tab's install made) and the Monitor block to the layout
-my-main, then starts btop. Running it again changes nothing.
+strip (my-sheet-tabs, which the Tasks tab's install made) and a Monitor block per machine to the
+layout my-main (this computer's, and one for each machine added with hc machine add), then starts
+btop on each. Running it again adds only what's missing.
 """
 import json
 import os
@@ -30,7 +31,7 @@ TUI_KEY = {"key": "prefix+m", "type": "popup", "command": "btop",
 BTOP_SETTINGS = {"shown_boxes": '"cpu mem net"', "update_ms": "1000", "theme_background": "false"}
 
 # Edits to the tab strip copy, after the Tasks tab's: [old, new], each old found exactly once.
-TAB_EDITS = [
+MONITOR_EDITS = [
     ['layout, settings } from "herdr";', 'layout, settings, exec, home } from "herdr";'],
     ['function shownPanel(panel, body) {', 'const MONITOR_WIDTH = 560;\n\nfunction shownPanel(panel, body) {'],
     ['const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "todo"];',
@@ -126,25 +127,67 @@ def tui_key():
     return "Ctrl+B M opens btop in a popup"
 
 
+# A space on another machine shows its own machine's btop: the block "monitor-<machine>".
+MACHINE_EDITS = [
+    ['function shownPanel(panel, body) {\n  return panel && !panel.hidden ? body?.active ?? null : null;\n}',
+     '// Each machine has its own Monitor block ("monitor", "monitor-server"); the button and the saved\n'
+     '// choices call them all "monitor".\n'
+     'function panelOf(block) {\n  return block?.startsWith("monitor-") ? "monitor" : block;\n}\n\n'
+     'function shownPanel(panel, body) {\n  return panel && !panel.hidden ? panelOf(body?.active) ?? null : null;\n}\n\n'
+     '// A machine added after herdr-monitor\'s install has no block yet, so it shows this computer\'s.\n'
+     'function monitorBlock(space) {\n'
+     '  const id = space?.machine ? `monitor-${space.machine}` : "monitor";\n'
+     '  return findNode(layout(), id) ? id : "monitor";\n}\n\n'
+     'function blockFor(panel, space) {\n  return panel === "monitor" ? monitorBlock(space) : panel;\n}'],
+    ['  sizeForMonitor(value) {', '  sizeForMonitor(value, space) {'],
+    ['exec(`${home()}/.local/bin/herdr-monitor`, ["ensure"]).catch(() => {});',
+     'const block = monitorBlock(space);\n'
+     '      exec(`${home()}/.local/bin/herdr-monitor`, block === "monitor" ? ["ensure"] : ["ensure", "--on", space.machine]).catch(() => {});'],
+    ['  showPanel(value, cx) {\n    this.sizeForMonitor(value);',
+     '  showPanel(value, cx, space) {\n    this.sizeForMonitor(value, space);'],
+    ['run("layout.select", { stack: "panel-body", child: value });',
+     'run("layout.select", { stack: "panel-body", child: blockFor(value, space) });'],
+    ['this.showPanel(value, cx);', 'this.showPanel(value, cx, space);'],
+    ['      if (switching && want !== now) {\n        this.showPanel(want, cx);',
+     '      // Monitor stays chosen across spaces, but its block follows the space\'s machine.\n'
+     '      if (switching && (want !== now || (want && body?.active !== blockFor(want, space)))) {\n'
+     '        this.showPanel(want, cx, space);'],
+    ['const on = panel && !panel.hidden && body?.active === id;',
+     'const on = panel && !panel.hidden && panelOf(body?.active) === id;'],
+]
+
+# Each group goes in once and in order, edited onto what the groups before it left; its marker
+# shows it's in, so an older install gets only the groups it lacks.
+TAB_GROUPS = [
+    ('"monitor"', "the Monitor button", MONITOR_EDITS),
+    ("function monitorBlock", "a Monitor block per machine", MACHINE_EDITS),
+]
+
+
 def tab_strip():
     main = TABS / "main.js"
     if not main.exists():
         sys.exit(f"no {main}: install the Tasks tab first (todo-app: npm run install-herdr)")
     shutil.copyfile(HERE / "monitor.svg", TABS / "monitor.svg")
     original = code = main.read_text(encoding="utf-8")
-    if '"monitor"' in code:
-        return "the tab strip already has Monitor"
-    for old, new in TAB_EDITS:
-        if code.count(old) != 1:
-            sys.exit(f"{main} changed: it doesn't have exactly one\n  {old.strip()}")
-        code = code.replace(old, new)
+    added = []
+    for marker, what, edits in TAB_GROUPS:
+        if marker in code:
+            continue
+        for old, new in edits:
+            if code.count(old) != 1:
+                sys.exit(f"{main} changed: it doesn't have exactly one\n  {old.strip()}")
+            code = code.replace(old, new)
+        added.append(what)
+    if not added:
+        return "the tab strip already has Monitor, per machine"
     main.write_text(code, encoding="utf-8")
     # Herdr reloads the tab strip as soon as it's saved, so a copy that doesn't load goes back.
     check = subprocess.run(["herdr-app", "check", str(TABS)], capture_output=True, text=True)
     if check.returncode != 0:
         main.write_text(original, encoding="utf-8")
         sys.exit(f"the edited tab strip didn't load, so it's back as it was:\n{check.stdout}{check.stderr}")
-    return "added the Monitor button to the tab strip"
+    return f"added to the tab strip: {', '.join(added)}"
 
 
 def find(node, node_id):
@@ -158,18 +201,33 @@ def find(node, node_id):
     return None
 
 
-def layout_block():
+def machines():
+    listed = subprocess.run(["hc", "machine", "ls", "--json"], check=True, capture_output=True, text=True).stdout
+    return [machine["name"] for machine in json.loads(listed).get("machines", [])]
+
+
+def layout_blocks():
     tree = json.loads(LAYOUT.read_text(encoding="utf-8"))
     stack = find(tree, "panel-body")
     if not stack:
         sys.exit(f"{LAYOUT} has no panel-body stack")
-    if find(stack, "monitor"):
-        return "the layout already has the Monitor block"
-    # btop starts first, so the block shows its terminal from the start.
-    address = subprocess.run([str(BIN), "ensure"], check=True, capture_output=True, text=True).stdout.strip()
-    stack["children"].append({"id": "monitor", "type": "block", "content": {"terminal": address}})
-    LAYOUT.write_text(json.dumps(tree, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return f"added the Monitor block to the layout, showing herdr-core terminal {address}"
+    lines = []
+    for machine in [None, *machines()]:
+        block_id = f"monitor-{machine}" if machine else "monitor"
+        where = machine or "this computer"
+        if find(stack, block_id):
+            lines.append(f"the layout already has {where}'s Monitor block")
+            continue
+        # btop starts first, so the block shows its terminal from the start.
+        ensure = subprocess.run([str(BIN), "ensure", *(["--on", machine] if machine else [])], capture_output=True, text=True)
+        if ensure.returncode != 0:
+            lines.append(f"skipped {where}'s Monitor block: {(ensure.stderr or ensure.stdout).strip()}")
+            continue
+        address = ensure.stdout.strip()
+        stack["children"].append({"id": block_id, "type": "block", "content": {"terminal": address}})
+        LAYOUT.write_text(json.dumps(tree, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        lines.append(f"added {where}'s Monitor block to the layout, showing herdr-core terminal {address}")
+    return "\n".join(lines)
 
 
 def main():
@@ -178,7 +236,7 @@ def main():
     if not APP.exists():
         print("no Herdr app: skipped the Monitor tab")
         return
-    for step in (tab_strip, layout_block):
+    for step in (tab_strip, layout_blocks):
         print(step())
 
 

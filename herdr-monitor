@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """btop for the Herdr app's Monitor tab.
 
-  herdr-monitor run      btop with the panel's settings, started again whenever it quits
-  herdr-monitor ensure   start the herdr-core terminal named "monitor" if it isn't running, and point
-                         the Monitor tab at it; prints its address
+  herdr-monitor run                     btop with the panel's settings, started again whenever it quits
+  herdr-monitor ensure [--on MACHINE]   start btop's herdr-core terminal if it isn't running ("monitor"
+                                        here, "monitor-MACHINE" on an added machine), and point its
+                                        Monitor block at it; prints its address
 """
 import json
 import os
@@ -19,6 +20,8 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 BTOP_CONF = CONFIG / "herdr-monitor" / "btop.conf"
 LAYOUT = CONFIG / "herdr-app" / "layouts" / "my-main.json"
 SELF = Path(__file__).resolve()
+# herdr-monitor isn't on other machines, so sh restarts btop there; Ctrl+C quits btop, not the loop.
+REMOTE_LOOP = 'trap "" INT; while :; do "$HOME/.local/bin/btop" --config "$HOME/.config/herdr-monitor/btop.conf"; sleep 1; done'
 
 
 def program(name):
@@ -43,13 +46,33 @@ def hc(*args):
     return json.loads(subprocess.run([program("hc"), *args], check=True, capture_output=True, text=True).stdout)
 
 
-def address():
+def there(machine, *command):
+    """Whether a command succeeds on the machine, run from its home folder."""
+    return subprocess.run([program("hc"), "exec", "--on", machine, *command], capture_output=True).returncode == 0
+
+
+def prepare(machine):
+    """btop must be installed there; the panel's settings go over once, as they're written here once."""
+    if not there(machine, "test", "-x", ".local/bin/btop"):
+        sys.exit(f"btop isn't in ~/.local/bin on {machine}: see herdr-monitor's README")
+    if not there(machine, "test", "-f", ".config/herdr-monitor/btop.conf"):
+        subprocess.run([program("hc"), "file", "write", "--on", machine, ".config/herdr-monitor/btop.conf"],
+                       input=BTOP_CONF.read_text(encoding="utf-8"), check=True, capture_output=True, text=True)
+
+
+def address(machine=None):
+    name = f"{NAME}-{machine}" if machine else NAME
     listed = hc("ls", "--json")
     for terminal in listed if isinstance(listed, list) else listed.get("terminals", []):
-        if terminal.get("name") == NAME and terminal.get("state") == "live":
+        on_it = terminal["address"].startswith(f"{machine}/") if machine else "/" not in terminal["address"]
+        if terminal.get("name") == name and terminal.get("state") == "live" and on_it:
             return terminal["address"]
-    started = hc("run", "--name", NAME, "--bg", "--no-parent", "--json", "--cwd", str(Path.home()),
-                 "--", str(SELF), "run")
+    if machine:
+        prepare(machine)
+        started = hc("run", "--on", machine, "--name", name, "--bg", "--no-parent", "--json", "--", "sh", "-c", REMOTE_LOOP)
+    else:
+        started = hc("run", "--name", NAME, "--bg", "--no-parent", "--json", "--cwd", str(Path.home()),
+                     "--", str(SELF), "run")
     return started["address"]
 
 
@@ -64,12 +87,12 @@ def find(node, node_id):
     return None
 
 
-def point(addr):
-    """Shows the terminal in the Monitor tab's block; Herdr reloads a layout file when it changes."""
+def point(addr, block_id):
+    """Shows the terminal in its Monitor block; Herdr reloads a layout file when it changes."""
     if not LAYOUT.exists():
         return
     tree = json.loads(LAYOUT.read_text(encoding="utf-8"))
-    block = find(tree, NAME)
+    block = find(tree, block_id)
     if not block or block.get("content", {}).get("terminal") == addr:
         return
     block["content"] = {"terminal": addr}
@@ -83,8 +106,9 @@ def main():
     if command == "run":
         run()
     elif command == "ensure":
-        addr = address()
-        point(addr)
+        machine = sys.argv[3] if sys.argv[2:3] == ["--on"] and len(sys.argv) > 3 else None
+        addr = address(machine)
+        point(addr, f"{NAME}-{machine}" if machine else NAME)
         print(addr)
     else:
         sys.exit(__doc__.strip())
