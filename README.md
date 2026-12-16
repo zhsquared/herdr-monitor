@@ -72,3 +72,7 @@ For each other machine: `hc kill monitor-<machine>` and `hc exec --on <machine> 
 - remove the `monitor` and `monitor-<machine>` blocks from `~/.config/herdr-app/layouts/my-main.json`;
 - remove the `[[keys.command]]` block with `command = "btop"` from `~/.config/herdr/config.toml`;
 - remove the tab strip's edits, or re-make it (`rm -r ~/.config/herdr-app/mods/my-sheet-tabs`, then herdr-todo's `npm run install-herdr`).
+
+## License
+
+MIT
