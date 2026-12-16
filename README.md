@@ -17,7 +17,7 @@
 
    The same on each machine added with `hc machine add` whose spaces should show their own hardware (`hc exec --on <machine> -- sh -c '<command>'` runs one there).
 
-2. For the app's tab: the Tasks tab first ([todo-app](https://github.com/zhsquared/todo-app), `npm run install-herdr`), since the Monitor button goes into the same copy of Herdr's tab strip, `my-sheet-tabs`.
+2. For the app's tab: the Tasks tab first ([herdr-todo](https://github.com/zhsquared/herdr-todo), `npm run install-herdr`), since the Monitor button goes into the same copy of Herdr's tab strip, `my-sheet-tabs`.
 3. Then, with Herdr running:
 
    ```sh
@@ -71,4 +71,4 @@ For each other machine: `hc kill monitor-<machine>` and `hc exec --on <machine> 
 
 - remove the `monitor` and `monitor-<machine>` blocks from `~/.config/herdr-app/layouts/my-main.json`;
 - remove the `[[keys.command]]` block with `command = "btop"` from `~/.config/herdr/config.toml`;
-- remove the tab strip's edits, or re-make it (`rm -r ~/.config/herdr-app/mods/my-sheet-tabs`, then todo-app's `npm run install-herdr`).
+- remove the tab strip's edits, or re-make it (`rm -r ~/.config/herdr-app/mods/my-sheet-tabs`, then herdr-todo's `npm run install-herdr`).
