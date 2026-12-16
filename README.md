@@ -48,7 +48,7 @@ It does what's there to do, and again adds only what's missing:
 | Show the processes, or other boxes | btop's `p` cycles its presets; `1` to `4` toggle its boxes | |
 | Change btop's look | `Esc`, then Options | |
 
-- **The panel widens** to 560 px while Monitor shows, since btop's CPU box needs 60 columns. The other tabs get their width back.
+- **The panel widens** to 725 px while Monitor shows: 80 columns at zoom 0.9, which btop's process box needs. The other tabs get their width back.
 - **btop keeps running** while the tab is hidden (about 1% of one core), so its graphs keep their history. Quitting it (`q`, Ctrl+C) starts it again.
 - **After a restart,** clicking Monitor starts btop again and points the tab at its new terminal.
 
