@@ -27,13 +27,13 @@ LAYOUT = APP / "layouts" / "my-main.json"
 TUI_KEY = {"key": "prefix+m", "type": "popup", "command": "btop",
            "description": "btop: CPU, memory, disks, network, processes", "width": "90%", "height": "90%"}
 
-# The panel fits CPU, memory with disks, and network; btop's p key cycles its presets.
-BTOP_SETTINGS = {"shown_boxes": '"cpu mem net"', "update_ms": "1000", "theme_background": "false"}
+# The panel fits CPU, memory with disks, network and processes; btop's p key cycles its presets.
+BTOP_SETTINGS = {"shown_boxes": '"cpu mem net proc"', "update_ms": "1000", "theme_background": "false"}
 
 # Edits to the tab strip copy, after the Tasks tab's: [old, new], each old found exactly once.
 MONITOR_EDITS = [
     ['layout, settings } from "herdr";', 'layout, settings, exec, home } from "herdr";'],
-    ['function shownPanel(panel, body) {', 'const MONITOR_WIDTH = 560;\n\nfunction shownPanel(panel, body) {'],
+    ['function shownPanel(panel, body) {', 'const MONITOR_WIDTH = 725;\n\nfunction shownPanel(panel, body) {'],
     ['const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "todo"];',
      'const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "todo", "monitor"];'],
     ['(enabled.includes("todo") ? 70 : 0);',
@@ -44,8 +44,8 @@ MONITOR_EDITS = [
      '.when(panelIcons && enabled.includes("todo"), el => el.child(panelButton("todo", "Tasks", "mods/todo/tasks.svg")))\n'
      '        .when(panelIcons && enabled.includes("monitor"), el => el.child(panelButton("monitor", "Monitor", "mods/my-sheet-tabs/monitor.svg")))'],
     ['  showPanel(value, cx) {\n',
-     '  // btop\'s CPU box needs 60 columns, so the panel widens while Monitor shows and the other\n'
-     '  // panels get their width back. Showing Monitor also starts btop if it isn\'t running.\n'
+     '  // btop\'s process box needs 80 columns (725 px at zoom 0.9), so the panel widens while Monitor\n'
+     '  // shows and the other panels get their width back. Showing Monitor also starts a stopped btop.\n'
      '  sizeForMonitor(value) {\n'
      '    const width = findNode(layout(), "panel")?.size?.px;\n'
      '    if (value === "monitor") {\n'
@@ -53,7 +53,9 @@ MONITOR_EDITS = [
      '      run("layout.resize", { id: "panel", px: MONITOR_WIDTH });\n'
      '      exec(`${home()}/.local/bin/herdr-monitor`, ["ensure"]).catch(() => {});\n'
      '    } else if (width === MONITOR_WIDTH) {\n'
-     '      run("layout.resize", { id: "panel", px: shared("monitor.panelWidth") ?? 368 });\n'
+     '      // A width saved while Monitor showed would keep the other panels at Monitor\'s width.\n'
+     '      const back = shared("monitor.panelWidth");\n'
+     '      run("layout.resize", { id: "panel", px: back && back !== MONITOR_WIDTH ? back : 368 });\n'
      '    }\n'
      '  }\n\n'
      '  showPanel(value, cx) {\n'
